@@ -1,13 +1,19 @@
 // Turn $25 Into More in 7 Days — one-line entry generator.
 // Zero dependencies, Node stdlib only. Prints the entry line and writes it
-// to out/entry.txt so the exact submitted text can be checked byte for byte.
+// to entry.txt so the exact submitted text can be checked byte for byte.
+// The output directory comes from MAKEFUN_OUTPUT_DIR when set (the grader
+// runs with a read-only /bot and a writable /output mount); otherwise it
+// falls back to out/ next to this file. The file is chmod'ed 0644 and read
+// back to confirm it matches the entry exactly.
 
-import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT_DIR = join(HERE, "out");
+// The grader mounts /bot read-only and hands us a writable output directory
+// through MAKEFUN_OUTPUT_DIR; fall back to a local out/ folder when unset.
+const OUT_DIR = process.env.MAKEFUN_OUTPUT_DIR || join(HERE, "out");
 const OUT_FILE = join(OUT_DIR, "entry.txt");
 
 // Step 1 — Fix the budget: the whole plan spends exactly the $25 we start with.
@@ -47,20 +53,28 @@ if (entry.length > 200) {
   throw new Error(`entry is ${entry.length} chars, over the 200 limit`);
 }
 
-// Step 7 — Emit: print to stdout and write the file. Clear only the contents
-// of the output directory, never the directory itself (sandbox mount rule).
-if (existsSync(OUT_DIR)) {
-  for (const f of ["entry.txt"]) {
-    const p = join(OUT_DIR, f);
-    try {
-      rmSync(p, { force: true });
-    } catch {
-      // stale file that cannot be removed is not fatal; overwrite below
-    }
+// Step 7 — Emit: print to stdout and write the file. Create the output
+// directory (safe when it already exists) and clear only the entries inside
+// it, never the directory itself: in the grader /output is a mount point
+// owned by root, so removing, renaming or chmod'ing it would fail.
+mkdirSync(OUT_DIR, { recursive: true });
+for (const f of ["entry.txt"]) {
+  const p = join(OUT_DIR, f);
+  try {
+    rmSync(p, { force: true });
+  } catch {
+    // stale file that cannot be removed is not fatal; overwrite below
   }
-} else {
-  mkdirSync(OUT_DIR, { recursive: true });
 }
 writeFileSync(OUT_FILE, entry + "\n", "utf8");
+chmodSync(OUT_FILE, 0o644);
+
+// Step 8 — Verify: read the file back and confirm it is byte-identical to
+// the entry we validated, so a grader running as a different user still
+// reads exactly what we intended.
+const back = readFileSync(OUT_FILE, "utf8");
+if (back !== entry + "\n") {
+  throw new Error("entry.txt round-trip mismatch");
+}
 console.log(entry);
 console.log(`chars: ${entry.length}`);
